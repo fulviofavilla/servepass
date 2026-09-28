@@ -1,21 +1,21 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "servepass"
-version = "0.3.0"
-description = "LAN file server with token auth. Like python -m http.server but with auth"
+dynamic = ["version"]
+description = "LAN file server with HTTPS and token auth. Like python -m http.server but with auth"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Fulvio Favilla", email = "fulvio@fulvio.sh" }]
-keywords = ["http", "server", "lan", "file-sharing", "auth", "privacy"]
+keywords = ["http", "https", "server", "lan", "file-sharing", "auth", "privacy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.8",
@@ -29,6 +29,10 @@ classifiers = [
 requires-python = ">=3.8"
 dependencies = []
 
+[project.optional-dependencies]
+tls = ["cryptography>=3.1"]
+qr = ["qrcode"]
+
 [project.urls]
 Homepage = "https://github.com/fulviofavilla/servepass"
 Repository = "https://github.com/fulviofavilla/servepass"
@@ -40,3 +44,5 @@ servepass = "servepass.__main__:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["servepass*"]
+[tool.setuptools.dynamic]
+version = { attr = "servepass.__version__" }
