@@ -84,7 +84,7 @@ servepass serves HTTPS by default, so nobody else on the network can read the to
 
 The first time you run it, servepass creates a self-signed certificate for your machine's LAN address and keeps it in your config folder (`~/.config/servepass` on Linux, `~/Library/Application Support/servepass` on macOS, `%APPDATA%\servepass` on Windows). Browsers don't know this certificate, so they show a warning the first time you connect.
 
-To check the connection is really to your machine, open the certificate details in the browser (click the warning or the padlock icon) and compare its SHA-256 fingerprint with the one servepass printed. If they match, continue. If they don't, someone may be intercepting the connection. Because the certificate is reused, each device only has to do this once for each network address.
+To check the connection is really to your machine, open the certificate details in the browser (click the warning or the padlock icon) and compare its SHA-256 fingerprint with the one servepass printed. If they match, continue. If they don't, someone may be intercepting the connection. The certificate is reused, so each device normally only has to do this once for each network address. servepass replaces it after about 11 months, and then the warning comes back with a new fingerprint.
 
 If you'd rather not see the warning at all, create a locally trusted certificate with [mkcert](https://github.com/FiloSottile/mkcert) and pass it with `--cert` and `--key`.
 
@@ -92,17 +92,20 @@ If you type `http://` by mistake, servepass redirects you to `https://`.
 
 ## Using it from scripts
 
-Pass the token as a header instead of in the URL:
+Pass the token as a header instead of in the URL, and point `curl` at the certificate servepass created:
 
 ```bash
+TOKEN=...   # printed when servepass starts
+CERT=~/.config/servepass/tls/192.168.1.42-cert.pem
+
 # download
-curl --cacert cert.pem -H "Authorization: Bearer $TOKEN" https://192.168.1.42:8080/file.zip -O
+curl --cacert "$CERT" -H "Authorization: Bearer $TOKEN" https://192.168.1.42:8080/file.zip -O
 
 # upload
-curl --cacert cert.pem -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" https://192.168.1.42:8080/
+curl --cacert "$CERT" -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" https://192.168.1.42:8080/
 ```
 
-`cert.pem` is the certificate servepass created in your config folder. `?token=...` in the URL also still works.
+The certificate is in the `tls` folder inside your config folder (see above for macOS and Windows) and is named after your LAN address. To run this from another machine, copy the `-cert.pem` file there, never the `-key.pem` file. `?token=...` in the URL also still works.
 
 ## What you can do
 
@@ -110,7 +113,7 @@ curl --cacert cert.pem -H "Authorization: Bearer $TOKEN" -F "file=@photo.jpg" ht
 Serve a folder, scan the QR code on your iPhone or Android, and grab whatever you need directly from the browser. Works with any file type: PDFs, photos, videos, zip archives.
 
 **Send photos from your phone to your computer**
-Open the URL on your phone, use the upload form at the top of the page, and the file lands directly in the served folder on your machine. No AirDrop, no cloud, no cable. Uploads never overwrite an existing file: a second `photo.jpg` is saved as `photo (1).jpg`.
+Open the URL on your phone, use the upload form at the top of the page, and the file lands directly in the served folder on your machine. No AirDrop, no cloud, no cable. Uploads never overwrite an existing file: a second `photo.jpg` is saved as `photo (1).jpg`. The form takes one file at a time.
 
 **Share documents with someone on the same network**
 Run servepass in a folder with the files you want to share. Send the link. They open it in any browser and download what they need.
@@ -124,6 +127,13 @@ pipx install "servepass[qr]"      # or both: "servepass[tls,qr]"
 ```
 
 Without it, servepass works normally and just shows the URL.
+
+## Can't connect?
+
+* Make sure both devices are on the same network. Guest Wi-Fi often stops devices from seeing each other.
+* Allow the port (8080 by default) through your computer's firewall.
+* Check the address servepass printed. With a VPN on, it may be the VPN's address instead of your LAN one.
+* If the port is already in use, pick another one with `--port`.
 
 ## Security
 
