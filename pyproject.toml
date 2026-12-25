@@ -9,7 +9,7 @@ description = "LAN file server with HTTPS and token auth. Like python -m http.se
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Fulvio Favilla", email = "fulvio@fulvio.sh" }]
+authors = [{ name = "Fulvio Favilla" }]
 keywords = ["http", "https", "server", "lan", "file-sharing", "auth", "privacy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
