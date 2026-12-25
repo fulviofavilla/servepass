@@ -16,7 +16,7 @@ import ssl
 import sys
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, unquote_to_bytes, urlencode, urlparse
 
 from servepass import __version__, tls
 from servepass.multipart import (  # noqa: F401  (sanitize_filename re-exported)
@@ -105,6 +105,16 @@ def parse_size(text):
     return int(number * 1024 ** " kmgt".index(unit or " "))
 
 
+def parse_port(text):
+    try:
+        port = int(text)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"invalid port: {text!r} (must be 1-65535)")
+    return port
+
+
 def format_size(n):
     for unit in ("bytes", "KiB", "MiB", "GiB"):
         if n < 1024 or unit == "GiB":
@@ -114,6 +124,11 @@ def format_size(n):
 
 def _redact(text):
     return re.sub(r"token=[^&\s\"]*", "token=***", text)
+
+
+def _printable(text):
+    """Escape control characters, so clients can't send codes to the terminal."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: f"\\x{ord(m.group()):02x}", text)
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +236,17 @@ class ServepassHandler(SimpleHTTPRequestHandler):
         """The raw (still %-encoded) path of the request, one leading slash."""
         path = self.path.split("?", 1)[0].split("#", 1)[0]
         return "/" + path.lstrip("/")
+
+    def _fs_path(self):
+        """
+        The decoded request path as the OS spells it. File names that aren't
+        valid UTF-8 survive the round trip through a link in the listing.
+        """
+        raw = self._url_path()
+        try:
+            return os.fsdecode(unquote_to_bytes(raw))
+        except UnicodeDecodeError:  # Windows, where names are always Unicode
+            return unquote(raw)
 
     def _query_token(self):
         query = urlparse(self.path).query
@@ -343,6 +369,19 @@ class ServepassHandler(SimpleHTTPRequestHandler):
         self.path = self._strip_token(self.path)
         super().do_HEAD()
 
+    def translate_path(self, path):
+        # the base class can't decode names that aren't valid UTF-8, so hand it
+        # an encoding it understands; it still does all the path sanitizing
+        return super().translate_path(quote(self._fs_path(), errors="surrogatepass"))
+
+    def send_head(self):
+        # always show the listing, even if the folder has an index.html
+        # (without the trailing slash, the base class redirects to add it)
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) and self._url_path().endswith("/"):
+            return self.list_directory(path)
+        return super().send_head()
+
     # -- POST (upload) -------------------------------------------------------
 
     def do_POST(self):
@@ -367,7 +406,7 @@ class ServepassHandler(SimpleHTTPRequestHandler):
     def _upload_dir(self):
         """Directory the request path points to, if it is inside the served dir."""
         root = os.path.realpath(self.served_dir)
-        rel = unquote(self._url_path()).lstrip("/")
+        rel = self._fs_path().lstrip("/")
         target = os.path.realpath(os.path.join(root, rel))
         try:
             inside = os.path.commonpath([root, target]) == root
@@ -421,7 +460,7 @@ class ServepassHandler(SimpleHTTPRequestHandler):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
 
-        print(f"  upload  {self.address_string()}  {saved_as}  ({size} bytes)")
+        print(f"  upload  {self.address_string()}  {_printable(saved_as)}  ({size} bytes)")
 
         if self._wants_html():
             self.send_response(303)
@@ -452,8 +491,10 @@ class ServepassHandler(SimpleHTTPRequestHandler):
         for name in entries:
             is_dir = os.path.isdir(os.path.join(path, name))
             suffix = "/" if is_dir else ""
-            href = html.escape(quote(name) + suffix, quote=True)
-            rows.append(f'<li><a href="{href}">{html.escape(name + suffix)}</a></li>')
+            raw_name = os.fsencode(name)  # may not be valid UTF-8
+            label = raw_name.decode("utf-8", "replace")
+            href = html.escape(quote(raw_name) + suffix, quote=True)
+            rows.append(f'<li><a href="{href}">{html.escape(label + suffix)}</a></li>')
 
         page = f"""<!DOCTYPE HTML>
 <html lang="en">
@@ -493,11 +534,13 @@ class ServepassHandler(SimpleHTTPRequestHandler):
         super().log_error(format, *args)
 
     def log_message(self, format, *args):
-        if args and isinstance(args[1], str) and args[1] == "400":
+        if len(args) < 2:  # a plain message, not a request line and status
+            message = _printable(_redact((format % args) if args else format))
+            print(f"  {self.address_string()}  {message}")
             return
-        first = _redact(str(args[0])) if args else ""
-        second = args[1] if len(args) > 1 else ""
-        print(f"  {self.address_string()}  {first}  {second}")
+        if args[1] == "400":
+            return
+        print(f"  {self.address_string()}  {_printable(_redact(str(args[0])))}  {_printable(str(args[1]))}")
 
 
 def make_handler(directory, token=None, max_upload=DEFAULT_MAX_UPLOAD):
@@ -660,7 +703,7 @@ examples:
     )
     parser.add_argument("dir", nargs="?", default=".", metavar="DIR",
                         help="directory to serve (default: current directory)")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT,
+    parser.add_argument("--port", type=parse_port, default=DEFAULT_PORT,
                         help=f"port to listen on (default: {DEFAULT_PORT})")
     parser.add_argument("--no-auth", action="store_true", help="disable authentication")
     parser.add_argument("--token", type=str, default=None, metavar="TOKEN",

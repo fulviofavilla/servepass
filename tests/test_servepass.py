@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 
 from servepass import tls
 from servepass.__main__ import (
@@ -343,6 +343,19 @@ def test_no_auth_mode_serves_without_token():
         assert client.get("/hello.txt").body == b"hi"
 
 
+def test_log_escapes_terminal_control_characters():
+    out = io.StringIO()
+    with redirect_stdout(out), running_server() as (client, _root):
+        with socket.create_connection(("127.0.0.1", client.port), timeout=10) as s:
+            s.sendall(b"GET /\x1b[2J\x9b2J HTTP/1.0\r\n\r\n")
+            assert b" 403 " in s.recv(4096)
+        client.upload(f"/?token={TOKEN}", "a\u009b2J.txt", b"x")
+    log = out.getvalue()
+    assert "\x1b" not in log and "\x9b" not in log
+    assert "/\\x1b[2J\\x9b2J" in log
+    assert "a\\x9b2J.txt" in log
+
+
 # ---------------------------------------------------------------------------
 # Directory listing
 # ---------------------------------------------------------------------------
@@ -380,6 +393,57 @@ def test_listing_does_not_reveal_server_filesystem_path():
     with running_server() as (client, root):
         body = client.get(f"/?token={TOKEN}").body.decode()
         assert root not in body
+
+
+def test_non_utf8_file_names_can_be_listed_and_used():
+    with running_server() as (client, root):
+        raw_root = os.fsencode(root)
+        try:
+            with open(os.path.join(raw_root, b"caf\xe9.txt"), "wb") as f:
+                f.write(b"latin")
+            os.mkdir(os.path.join(raw_root, b"d\xe9"))
+        except (OSError, UnicodeError):
+            raise unittest.SkipTest("file system only allows Unicode names")
+        body = client.get(f"/?token={TOKEN}").body.decode("utf-8")
+        assert 'href="caf%E9.txt"' in body
+        assert 'href="hello.txt"' in body
+        assert client.get(f"/caf%E9.txt?token={TOKEN}").body == b"latin"
+        assert client.get(f"/d%E9/?token={TOKEN}").status == 200
+        assert client.upload(f"/d%E9/?token={TOKEN}", "a.txt", b"x").status == 201
+        assert os.path.exists(os.path.join(raw_root, b"d\xe9", b"a.txt"))
+
+
+def test_utf8_and_special_file_names_download():
+    with running_server() as (client, root):
+        with open(os.path.join(root, "città #1%3F.txt"), "wb") as f:
+            f.write(b"ok")
+        r = client.get(f"/citt%C3%A0%20%231%253F.txt?token={TOKEN}")
+        assert r.body == b"ok"
+
+
+def test_download_cannot_escape_served_dir():
+    with running_server() as (client, root):
+        with open(os.path.join(os.path.dirname(root), "secret.txt"), "w") as f:
+            f.write("secret")
+        for path in ("/../secret.txt", "/%2e%2e/secret.txt", "/%2e%2e%2fsecret.txt"):
+            assert client.get(f"{path}?token={TOKEN}").status == 404
+
+
+def test_index_html_does_not_replace_listing():
+    with running_server() as (client, root):
+        with open(os.path.join(root, "index.html"), "w") as f:
+            f.write("my page")
+        body = client.get(f"/?token={TOKEN}").body
+        assert b"servepass-upload" in body and b'href="index.html"' in body
+        assert client.get(f"/index.html?token={TOKEN}").body == b"my page"
+
+
+def test_directory_without_slash_is_redirected():
+    with running_server() as (client, root):
+        os.mkdir(os.path.join(root, "sub"))
+        r = client.get("/sub", Authorization=f"Bearer {TOKEN}")
+        assert r.status == 301
+        assert r.header("Location") == "/sub/"
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +507,14 @@ def test_upload_over_limit_is_rejected_and_cleaned_up():
         r = client.upload(f"/?token={TOKEN}", "huge.bin", b"x" * 200000)
         assert r.status == 413
         assert sorted(os.listdir(root)) == ["hello.txt"]  # no partial files left
+
+
+def test_failed_save_gets_an_error_response():
+    with running_server() as (client, root):
+        r = client.upload(f"/?token={TOKEN}", "a" * 300 + ".txt", b"x")
+        assert r.status == 500
+        assert r.body == b"Could not save the file\n"
+        assert os.listdir(root) == ["hello.txt"]  # temp file is gone
 
 
 def test_upload_requires_token():
@@ -580,6 +652,9 @@ def test_cli_rejects_bad_option_combinations():
             [d, "--http", "--cert", "c.pem"],
             [d, "--token", "has space"],
             [d, "--max-upload", "lots"],
+            [d, "--port", "70000"],
+            [d, "--port", "0"],
+            [d, "--port", "abc"],
         ):
             raises(SystemExit, main, argv)
 
