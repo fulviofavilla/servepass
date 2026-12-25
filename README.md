@@ -140,6 +140,7 @@ Without it, servepass works normally and just shows the URL.
 * The certificate is self-signed, so browsers warn on first connect. Check the fingerprint (see above) or use `--cert` with a trusted certificate.
 * Anyone who has the link has full read and upload access to the served folder. Only share it with people you trust.
 * If servepass can't create a certificate (no `openssl` and no `servepass[tls]`), it falls back to plain HTTP and prints a warning.
+* Folders always show the file listing, even if they contain an `index.html`. Click the file to open it.
 * Symlinks inside the served folder are followed when downloading, like `python -m http.server`.
 
 ## Who this is for
